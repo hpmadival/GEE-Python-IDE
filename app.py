@@ -8,6 +8,7 @@ os.environ["USE_FOLIUM"] = "1"
 
 import ee
 from geemap_compat import geemap
+from google.oauth2 import service_account
 import streamlit as st
 from streamlit_ace import st_ace
 from streamlit_folium import st_folium
@@ -63,9 +64,23 @@ print("Ready.")
 }
 
 
-@st.cache_resource
-def init_ee() -> tuple[bool, str]:
-    """Initialize Google Earth Engine from Streamlit secrets or local credentials."""
+def _initialize_ee_with_service_account(key_data: str | dict, project_id: str | None = None) -> tuple[bool, str]:
+    """Initialize Earth Engine using a service account JSON string or dict."""
+    info = json.loads(key_data) if isinstance(key_data, str) else dict(key_data)
+    resolved_project = (project_id or info.get("project_id") or "").strip() or None
+    creds = service_account.Credentials.from_service_account_info(
+        info,
+        scopes=["https://www.googleapis.com/auth/earthengine"],
+    )
+    ee.Initialize(credentials=creds, project=resolved_project)
+    return True, f"Service account ({info.get('client_email', 'unknown')}) | project: {resolved_project or 'default'}"
+
+
+def _try_auto_init_ee() -> tuple[bool, str]:
+    """Attempt automatic Earth Engine initialization from secrets, env vars, or local auth."""
+    if st.session_state.get("ee_disconnected"):
+        return False, "Disconnected by user."
+
     try:
         gee_secrets = st.secrets.get("gee") if hasattr(st, "secrets") else None
     except Exception:
@@ -76,11 +91,8 @@ def init_ee() -> tuple[bool, str]:
             key_data = gee_secrets["private_key_json"]
             if isinstance(key_data, dict):
                 key_data = json.dumps(key_data)
-            service_account = gee_secrets.get("service_account") or json.loads(key_data).get("client_email")
             project_id = gee_secrets.get("project_id") or json.loads(key_data).get("project_id")
-            credentials = ee.ServiceAccountCredentials(service_account, key_data=key_data)
-            ee.Initialize(credentials=credentials, project=project_id)
-            return True, f"Authenticated via service account (project: {project_id})"
+            return _initialize_ee_with_service_account(key_data, project_id=project_id)
 
         project_id = (
             (gee_secrets.get("project_id") if gee_secrets else None)
@@ -95,6 +107,70 @@ def init_ee() -> tuple[bool, str]:
         return True, "Initialized with default local Earth Engine credentials"
     except Exception as exc:
         return False, str(exc)
+
+
+def render_login_page(last_error: str = "") -> bool:
+    """Render a login/connect screen so users can enter credentials directly in the app."""
+    st.subheader("Connect to Google Earth Engine")
+    st.write(
+        "Enter your **Google Cloud Project ID** and paste a **Service Account JSON key** to connect. "
+        "If running locally with prior CLI auth (`earthengine authenticate`), you can also connect using local credentials."
+    )
+
+    if last_error and not last_error.startswith("Disconnected"):
+        with st.expander("Last auto-connect / connection details", expanded=False):
+            st.code(last_error, language="text")
+
+    auth_mode = st.radio(
+        "Authentication method",
+        options=["Service Account JSON", "Local / Default Credentials"],
+        horizontal=True,
+        key="ee_auth_mode",
+    )
+
+    project_id = st.text_input(
+        "Google Cloud Project ID",
+        value=st.session_state.get("ee_project_input_val", ""),
+        placeholder="e.g. my-gee-project",
+        key="ee_project_input",
+    )
+
+    sa_json_text = ""
+    if auth_mode == "Service Account JSON":
+        sa_json_text = st.text_area(
+            "Service Account JSON Key",
+            height=200,
+            placeholder='{"type": "service_account", "project_id": "...", "private_key": "...", "client_email": "..."}',
+            key="ee_sa_json_input",
+        )
+
+    if st.button("Connect & Open IDE", type="primary"):
+        clean_project = project_id.strip() or None
+        try:
+            if auth_mode == "Service Account JSON":
+                if not sa_json_text.strip():
+                    st.error("Please paste your Service Account JSON key.")
+                    return False
+                ok, status_msg = _initialize_ee_with_service_account(sa_json_text, project_id=clean_project)
+            else:
+                if clean_project:
+                    ee.Initialize(project=clean_project)
+                    ok, status_msg = True, f"Initialized with local credentials (project: {clean_project})"
+                else:
+                    ee.Initialize()
+                    ok, status_msg = True, "Initialized with default local Earth Engine credentials"
+
+            if ok:
+                st.session_state["ee_ready"] = True
+                st.session_state["ee_status"] = status_msg
+                st.session_state["ee_disconnected"] = False
+                st.session_state["ee_project_input_val"] = clean_project or ""
+                st.rerun()
+        except Exception as exc:
+            st.error(f"Connection failed: {exc}")
+            return False
+
+    return False
 
 
 class TrackedMap(geemap.Map):
@@ -175,17 +251,23 @@ def inspect_point(tracked_layers: dict, lat: float, lng: float, scale: int = 30)
 
 st.title("🌍 Python Earth Engine Web IDE")
 
-ee_ok, ee_status = init_ee()
-if ee_ok:
-    st.caption(f"GEE Status: {ee_status}")
-else:
-    st.error(
-        "Google Earth Engine is not initialized.\n\n"
-        "- **Local:** Run `earthengine authenticate` in your terminal and set `EE_PROJECT_ID` if needed.\n"
-        "- **Streamlit Cloud:** Add `[gee]` credentials in **App Settings → Secrets** (see `.streamlit/secrets.toml.example`).\n\n"
-        f"Details: `{ee_status}`"
-    )
-    st.stop()
+if not st.session_state.get("ee_ready"):
+    auto_ok, auto_msg = _try_auto_init_ee()
+    if auto_ok:
+        st.session_state["ee_ready"] = True
+        st.session_state["ee_status"] = auto_msg
+    else:
+        if not render_login_page(auto_msg):
+            st.stop()
+
+status_col, action_col = st.columns([5, 1])
+with status_col:
+    st.caption(f"GEE Status: {st.session_state.get('ee_status', 'Connected')}")
+with action_col:
+    if st.button("Switch / Disconnect", use_container_width=True):
+        st.session_state["ee_ready"] = False
+        st.session_state["ee_disconnected"] = True
+        st.rerun()
 
 if "preset" not in st.session_state:
     st.session_state.preset = "SRTM Elevation"
@@ -231,7 +313,10 @@ with col_output:
 
     with tab_map:
         if result["error"]:
-            st.error(f"Execution Error:\n```python\n{result['error']}\n```")
+            st.error(f"Execution Error:
+```python
+{result['error']}
+```")
         elif result["map"] is not None:
             map_data = st_folium(
                 result["map"],
