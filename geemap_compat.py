@@ -5,10 +5,10 @@ import sys
 import types
 import warnings
 
-# Must be set before any geemap import to select the folium backend.
+# Must be set before any geemap import so geemap loads the folium backend cleanly.
 os.environ.setdefault("USE_FOLIUM", "1")
 
-# Pre-load geemap.basemaps as a module so a Box object does not shadow it.
+# Pre-load geemap.basemaps as a module so a Box attribute cannot shadow it.
 try:
     _bm_spec = importlib.util.find_spec("geemap.basemaps")
     if _bm_spec is not None and "geemap.basemaps" not in sys.modules:
