@@ -1,5 +1,8 @@
 streamlit>=1.35.0
 geemap>=0.32.0
+folium
+xyzservices
+python-box
 streamlit-ace>=0.1.1
 streamlit-folium>=0.20.0
 earthengine-api>=0.1.400
