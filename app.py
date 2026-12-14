@@ -4,6 +4,8 @@ import json
 import os
 import traceback
 
+os.environ["USE_FOLIUM"] = "1"
+
 import ee
 import geemap.foliumap as geemap
 import streamlit as st
