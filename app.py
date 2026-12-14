@@ -7,7 +7,7 @@ import traceback
 os.environ["USE_FOLIUM"] = "1"
 
 import ee
-import geemap.foliumap as geemap
+from geemap_compat import geemap
 import streamlit as st
 from streamlit_ace import st_ace
 from streamlit_folium import st_folium
