@@ -313,10 +313,7 @@ with col_output:
 
     with tab_map:
         if result["error"]:
-            st.error(f"Execution Error:
-```python
-{result['error']}
-```")
+            st.error(f"Execution Error:\n```python\n{result['error']}\n```")
         elif result["map"] is not None:
             map_data = st_folium(
                 result["map"],
